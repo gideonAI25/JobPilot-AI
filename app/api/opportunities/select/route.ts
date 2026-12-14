@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { selectOpportunitiesForPreparation } from '@/services/selection';
+import { isTelegramConfigured } from '@/services/notifications';
 
 export async function POST(req: NextRequest) {
   try {
@@ -8,12 +9,16 @@ export async function POST(req: NextRequest) {
       body = await req.json();
     } catch {}
 
+    const shouldNotify =
+      typeof body.notify === 'boolean' ? body.notify : isTelegramConfigured();
+
     const result = await selectOpportunitiesForPreparation({
       config: {
         maxSelectionLimit: body.maxSelectionLimit,
         minMatchScore: body.minMatchScore,
       },
       trigger: body.trigger || 'MANUAL',
+      notify: shouldNotify,
     });
 
     return NextResponse.json({

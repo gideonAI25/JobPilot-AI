@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "automation:run": "tsx -r ./scripts/test-bootstrap.js scripts/run-automation.ts",
+    "automation:schedule:register": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/register-task-scheduler.ps1"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
@@ -15,6 +17,7 @@
     "next": "16.4.6",
     "pdf-parse": "^2.4.5",
     "pdfkit": "^0.21.0",
+    "playwright": "^1.66.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "server-only": "^0.0.1",
@@ -31,6 +34,7 @@
     "eslint-config-next": "16.4.6",
     "prisma": "^6.19.3",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   }
 }

@@ -28,7 +28,9 @@ import {
   HistoryIcon,
   EyeIcon,
   DownloadIcon,
+  ZapIcon,
 } from '@/components/icons/Icons';
+import type { AutomationPrefillResult } from '@/services/browserAutomation/types';
 
 interface ApplicationDetailViewProps {
   initialApplication: ApplicationDetail;
@@ -73,7 +75,48 @@ export function ApplicationDetailView({
   const [previewModalDoc, setPreviewModalDoc] =
     useState<GeneratedDocumentItem | null>(null);
 
+  // Explicit Browser Assistance ("Open & Pre-fill") state
+  const [isLaunchingPrefill, setIsLaunchingPrefill] = useState(false);
+  const [prefillReport, setPrefillReport] =
+    useState<AutomationPrefillResult | null>(null);
+
   const portalUrl = app.applicationUrl || app.jobUrl;
+
+  const handleOpenAndPrefill = async () => {
+    setIsLaunchingPrefill(true);
+    setActionError(null);
+    setPrefillReport(null);
+    try {
+      const res = await fetch(`/api/applications/${app.id}/prefill`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          explicitUserAction: true,
+        }),
+      });
+      const data = await res.json();
+      if (data.result) {
+        setPrefillReport(data.result);
+      }
+      if (!res.ok && !data.result) {
+        throw new Error(data.error || 'Failed to launch browser pre-fill.');
+      }
+      // Refresh activity log
+      const detailRes = await fetch(`/api/applications/${app.id}`);
+      const detailData = await detailRes.json();
+      if (detailData.success && detailData.application) {
+        setApp(detailData.application);
+      }
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Error running browser automation assistance.'
+      );
+    } finally {
+      setIsLaunchingPrefill(false);
+    }
+  };
 
   // Documents matching the active type, sorted newest version first
   const matchingDocs = app.generatedDocuments
@@ -343,15 +386,26 @@ export function ApplicationDetailView({
               </a>
             )}
             {portalUrl && (
-              <a
-                href={portalUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-semibold hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors shadow-xs"
-              >
-                <span>Employer Portal</span>
-                <ExternalLinkIcon className="w-3.5 h-3.5" />
-              </a>
+              <>
+                <button
+                  onClick={handleOpenAndPrefill}
+                  disabled={isLaunchingPrefill}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors shadow-xs"
+                  title="Explicitly open application URL in Playwright and safely recognize/pre-fill verified fields (never submits)"
+                >
+                  <ZapIcon className={`w-3.5 h-3.5 ${isLaunchingPrefill ? 'animate-spin' : ''}`} />
+                  <span>{isLaunchingPrefill ? 'Opening Browser...' : 'Open & Pre-fill'}</span>
+                </button>
+                <a
+                  href={portalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-semibold hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors shadow-xs"
+                >
+                  <span>Employer Portal</span>
+                  <ExternalLinkIcon className="w-3.5 h-3.5" />
+                </a>
+              </>
             )}
           </div>
         </div>
@@ -547,6 +601,164 @@ export function ApplicationDetailView({
         <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
           <AlertCircleIcon className="w-4 h-4 shrink-0 mt-0.5" />
           <span>{actionError}</span>
+        </div>
+      )}
+
+      {/* Browser Automation Assistance Report */}
+      {prefillReport && (
+        <div
+          className={`p-5 rounded-2xl border text-xs space-y-4 ${
+            prefillReport.status.startsWith('BLOCKED_') || prefillReport.status === 'FAILED'
+              ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+              : 'bg-indigo-50/60 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800 text-zinc-900 dark:text-zinc-100'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold">
+              <ZapIcon className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <span>
+                Browser Assistance: {prefillReport.platformDisplayName} —{' '}
+                {prefillReport.status.replace(/_/g, ' ')}
+              </span>
+              {prefillReport.browserKeptOpen && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
+                  Browser Open for Your Review
+                </span>
+              )}
+            </div>
+            <button
+              onClick={() => setPrefillReport(null)}
+              className="p-1 rounded hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              <XIcon className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {prefillReport.error && (
+            <p className="text-[11px] font-medium text-rose-700 dark:text-rose-300">
+              {prefillReport.error}
+            </p>
+          )}
+
+          {/* Top Counters */}
+          <div className="flex flex-wrap gap-3 text-[11px] font-semibold">
+            <span>Recognized: {prefillReport.recognizedFieldsCount}</span>
+            <span className="text-emerald-700 dark:text-emerald-400">
+              Successfully Filled: {prefillReport.filledFields.length}
+            </span>
+            <span className="text-amber-700 dark:text-amber-400">
+              Needs Attention: {prefillReport.attentionFields?.length ?? prefillReport.skippedFields.length}
+            </span>
+            <span className="text-zinc-600 dark:text-zinc-400">
+              Unsupported: {prefillReport.unsupportedFields?.length ?? 0}
+            </span>
+            <span className="text-emerald-700 dark:text-emerald-400">
+              ✓ Never Submitted Automatically
+            </span>
+          </div>
+
+          {/* 4-Section Summary Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-black/10 dark:border-white/10">
+            {/* 1. Successfully Filled Fields */}
+            <div className="p-3 rounded-xl bg-white/80 dark:bg-zinc-900/70 border border-zinc-200/70 dark:border-zinc-800 space-y-1.5">
+              <span className="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-400 block">
+                Successfully Filled Fields ({prefillReport.filledFields.length})
+              </span>
+              {prefillReport.filledFields.length > 0 ? (
+                <ul className="text-[11px] space-y-1 list-disc list-inside text-zinc-700 dark:text-zinc-300">
+                  {prefillReport.filledFields.map((f, i) => (
+                    <li key={i}>
+                      <strong>{f.label}</strong>{' '}
+                      <span className="text-[10px] text-zinc-400 font-mono">
+                        ({f.category})
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[11px] text-zinc-400">No fields filled automatically.</p>
+              )}
+            </div>
+
+            {/* 2. Document Upload Status */}
+            <div className="p-3 rounded-xl bg-white/80 dark:bg-zinc-900/70 border border-zinc-200/70 dark:border-zinc-800 space-y-1.5">
+              <span className="text-[10px] uppercase font-bold text-indigo-700 dark:text-indigo-400 block">
+                Document Upload Status
+              </span>
+              <div className="text-[11px] space-y-1.5 text-zinc-700 dark:text-zinc-300">
+                <div>
+                  <strong>Tailored Resume / CV:</strong>{' '}
+                  <span className="font-mono">
+                    {prefillReport.documentUploadStatus?.resume?.status || 'NOT_PRESENT'}
+                  </span>
+                  {prefillReport.documentUploadStatus?.resume?.filename && (
+                    <span className="text-zinc-500">
+                      {' '}
+                      ({prefillReport.documentUploadStatus.resume.filename})
+                    </span>
+                  )}
+                  {prefillReport.documentUploadStatus?.resume?.reason && (
+                    <p className="text-[10px] text-amber-600">
+                      {prefillReport.documentUploadStatus.resume.reason}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <strong>Cover Letter:</strong>{' '}
+                  <span className="font-mono">
+                    {prefillReport.documentUploadStatus?.coverLetter?.status || 'NOT_PRESENT'}
+                  </span>
+                  {prefillReport.documentUploadStatus?.coverLetter?.filename && (
+                    <span className="text-zinc-500">
+                      {' '}
+                      ({prefillReport.documentUploadStatus.coverLetter.filename})
+                    </span>
+                  )}
+                  {prefillReport.documentUploadStatus?.coverLetter?.reason && (
+                    <p className="text-[10px] text-amber-600">
+                      {prefillReport.documentUploadStatus.coverLetter.reason}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Fields Requiring Attention */}
+            <div className="p-3 rounded-xl bg-white/80 dark:bg-zinc-900/70 border border-zinc-200/70 dark:border-zinc-800 space-y-1.5">
+              <span className="text-[10px] uppercase font-bold text-amber-700 dark:text-amber-400 block">
+                Fields Requiring Attention ({prefillReport.attentionFields?.length ?? 0})
+              </span>
+              {prefillReport.attentionFields && prefillReport.attentionFields.length > 0 ? (
+                <ul className="text-[11px] space-y-1 list-disc list-inside text-zinc-700 dark:text-zinc-300">
+                  {prefillReport.attentionFields.slice(0, 8).map((f, i) => (
+                    <li key={i}>
+                      <strong>{f.label}</strong>: {f.reason}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[11px] text-zinc-400">No sensitive or missing fields flagged.</p>
+              )}
+            </div>
+
+            {/* 4. Unsupported Fields */}
+            <div className="p-3 rounded-xl bg-white/80 dark:bg-zinc-900/70 border border-zinc-200/70 dark:border-zinc-800 space-y-1.5">
+              <span className="text-[10px] uppercase font-bold text-zinc-500 block">
+                Unsupported Fields ({prefillReport.unsupportedFields?.length ?? 0})
+              </span>
+              {prefillReport.unsupportedFields && prefillReport.unsupportedFields.length > 0 ? (
+                <ul className="text-[11px] space-y-1 list-disc list-inside text-zinc-700 dark:text-zinc-300">
+                  {prefillReport.unsupportedFields.slice(0, 8).map((f, i) => (
+                    <li key={i}>
+                      <strong>{f.label}</strong>: {f.reason}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[11px] text-zinc-400">No unsupported widgets detected.</p>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

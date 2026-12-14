@@ -1,6 +1,7 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { getOrCreatePrimaryProfile } from '@/services/server/profileDbService';
+import { getNextWATRunTime } from '@/services/automation/scheduleConfig';
 
 export interface DashboardStats {
   totalJobsDiscovered: number;
@@ -234,9 +235,17 @@ export async function getDashboardOverviewData(): Promise<DashboardOverviewData>
   }));
 
   // 6. Latest Automation Run & Telemetry
-  const latestRunRaw = await prisma.automationRun.findFirst({
-    orderBy: { startTime: 'desc' },
-  });
+  const [latestRunRaw, autoSettings] = await Promise.all([
+    prisma.automationRun.findFirst({
+      orderBy: { startTime: 'desc' },
+    }),
+    prisma.automationSettings.findUnique({
+      where: { id: 'default' },
+      select: { isEnabled: true },
+    }),
+  ]);
+
+  const isAutomationEnabled = autoSettings ? autoSettings.isEnabled : true;
 
   const automation: AutomationTelemetry = {
     lastRun: latestRunRaw
@@ -255,8 +264,8 @@ export async function getDashboardOverviewData(): Promise<DashboardOverviewData>
           errors: latestRunRaw.errors,
         }
       : null,
-    nextScheduledRun: null, // Configurable in automation phase
-    isActive: true,
+    nextScheduledRun: isAutomationEnabled ? getNextWATRunTime().toISOString() : null,
+    isActive: isAutomationEnabled,
   };
 
   // 7. Notifications

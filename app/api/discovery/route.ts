@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { executeDiscovery, adapterRegistry } from '@/services/discovery';
+import { isTelegramConfigured } from '@/services/notifications';
 import { prisma } from '@/lib/prisma';
 
 export async function GET() {
@@ -44,7 +45,12 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const report = await executeDiscovery(undefined, body.options);
+    const shouldNotify =
+      typeof body.notify === 'boolean' ? body.notify : isTelegramConfigured();
+    const report = await executeDiscovery(undefined, {
+      ...(body.options || {}),
+      notify: shouldNotify,
+    });
 
     return NextResponse.json({
       success: true,

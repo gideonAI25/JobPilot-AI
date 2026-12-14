@@ -11,6 +11,7 @@ import { normalizeJob } from './jobNormalizationService';
 import { checkDuplicateJob } from './duplicateDetectionService';
 import { ensureJobSource, persistJob } from './jobPersistenceService';
 import { adapterRegistry } from './adapterRegistry';
+import { notifyRunCompleted, notifyRunFailed } from '../notifications';
 
 /**
  * Orchestrates a complete job discovery run across one or multiple source adapters.
@@ -23,16 +24,21 @@ export async function executeDiscovery(
 ): Promise<DiscoveryRunReport> {
   const startTime = new Date();
   const targetAdapters = adapters && adapters.length > 0 ? adapters : adapterRegistry.getAll();
+  const ownsRunRecord = !options?.automationRunId;
 
-  // 1. Initialize AutomationRun tracking record in SQLite
-  const automationRun = await prisma.automationRun.create({
-    data: {
-      runType: 'DISCOVERY',
-      status: 'RUNNING',
-      startTime,
-      trigger: 'MANUAL',
-    },
-  });
+  // 1. Initialize or reuse AutomationRun tracking record in SQLite
+  const automationRun = options?.automationRunId
+    ? await prisma.automationRun.findUniqueOrThrow({
+        where: { id: options.automationRunId },
+      })
+    : await prisma.automationRun.create({
+        data: {
+          runType: 'DISCOVERY',
+          status: 'RUNNING',
+          startTime,
+          trigger: 'MANUAL',
+        },
+      });
 
   const report: DiscoveryRunReport = {
     runId: automationRun.id,
@@ -58,14 +64,31 @@ export async function executeDiscovery(
   if (targetAdapters.length === 0) {
     const errorMsg = 'No job source adapters registered or selected for discovery.';
     report.errors.push(errorMsg);
-    await prisma.automationRun.update({
-      where: { id: automationRun.id },
-      data: {
-        status: 'FAILED',
-        completionTime: new Date(),
-        errors: JSON.stringify([errorMsg]),
-      },
-    });
+    if (ownsRunRecord) {
+      await prisma.automationRun.update({
+        where: { id: automationRun.id },
+        data: {
+          status: 'FAILED',
+          completionTime: new Date(),
+          errors: JSON.stringify([errorMsg]),
+        },
+      });
+    } else {
+      await prisma.automationRun.update({
+        where: { id: automationRun.id },
+        data: {
+          errors: JSON.stringify([errorMsg]),
+        },
+      });
+    }
+    if (options?.notify) {
+      await notifyRunFailed({
+        runId: automationRun.id,
+        runType: 'DISCOVERY',
+        stage: 'Adapter Resolution',
+        error: errorMsg,
+      }).catch(() => {});
+    }
     return report;
   }
 
@@ -174,14 +197,21 @@ export async function executeDiscovery(
 
   await prisma.automationRun.update({
     where: { id: automationRun.id },
-    data: {
-      status: finalStatus,
-      completionTime,
-      discoveredJobs: report.totalRawFetched,
-      evaluatedJobs: 0,
-      qualifiedJobs: report.newJobsSaved,
-      errors: report.errors.length > 0 ? JSON.stringify(report.errors) : null,
-    },
+    data: ownsRunRecord
+      ? {
+          status: finalStatus,
+          completionTime,
+          discoveredJobs: report.totalRawFetched,
+          duplicatesRemoved: report.duplicatesSkipped.total,
+          evaluatedJobs: 0,
+          qualifiedJobs: report.newJobsSaved,
+          errors: report.errors.length > 0 ? JSON.stringify(report.errors) : null,
+        }
+      : {
+          discoveredJobs: report.totalRawFetched,
+          duplicatesRemoved: report.duplicatesSkipped.total,
+          errors: report.errors.length > 0 ? JSON.stringify(report.errors) : null,
+        },
   });
 
   // Record summary log in ActivityLog
@@ -203,6 +233,34 @@ export async function executeDiscovery(
       }),
     },
   });
+
+  if (options?.notify) {
+    try {
+      if (finalStatus === 'FAILED') {
+        await notifyRunFailed({
+          runId: automationRun.id,
+          runType: 'DISCOVERY',
+          stage: 'Job Source Fetching',
+          error: report.errors.join('; ') || 'All discovery sources failed.',
+        });
+      } else {
+        const awaitingReviewCount = await prisma.application.count({
+          where: { status: { in: ['PENDING_REVIEW', 'NEEDS_REVIEW', 'PREPARING'] } },
+        });
+        await notifyRunCompleted({
+          runId: automationRun.id,
+          jobsDiscovered: report.totalRawFetched,
+          duplicatesRemoved: report.duplicatesSkipped.total,
+          jobsEvaluated: 0,
+          qualifiedOpportunities: report.newJobsSaved,
+          applicationsPrepared: 0,
+          applicationsAwaitingReview: awaitingReviewCount,
+        });
+      }
+    } catch {
+      // Non-blocking notification failure
+    }
+  }
 
   return report;
 }

@@ -133,7 +133,7 @@ export function DashboardHeader({
                         </span>
                         <span>{new Date(item.createdAt).toLocaleDateString()}</span>
                       </div>
-                      <p className="text-zinc-800 dark:text-zinc-200 mt-1 font-medium leading-relaxed">
+                      <p className="text-zinc-800 dark:text-zinc-200 mt-1 font-medium leading-relaxed whitespace-pre-line line-clamp-4">
                         {item.message}
                       </p>
                     </div>

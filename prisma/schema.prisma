@@ -296,6 +296,16 @@ model GeneratedDocument {
 // 4. Automation Runs & Operations Logs
 // ---------------------------------------------------------
 
+model AutomationSettings {
+  id            String   @id @default("default")
+  isEnabled     Boolean  @default(true)
+  scheduleHours String   @default("[9,15,21]")
+  timezone      String   @default("Africa/Lagos")
+  updatedBy     String   @default("SYSTEM")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
 model AutomationRun {
   id                   String    @id @default(cuid())
   runType              String    @default("SCHEDULED") // "DISCOVERY" | "EVALUATION" | "APPLICATION_PREP" | "FULL_PIPELINE" | "SCHEDULED"
@@ -303,6 +313,7 @@ model AutomationRun {
   startTime            DateTime  @default(now())
   completionTime       DateTime?
   discoveredJobs       Int       @default(0)
+  duplicatesRemoved    Int       @default(0)
   evaluatedJobs        Int       @default(0)
   qualifiedJobs        Int       @default(0)
   preparedApplications Int       @default(0)

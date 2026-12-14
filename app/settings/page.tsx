@@ -1,16 +1,24 @@
-import { prisma } from '@/lib/prisma';
 import { getDashboardOverviewData } from '@/services/server/dashboardService';
+import {
+  getTelegramConfigStatus,
+  getNotificationHistory,
+} from '@/services/notifications';
 import { DashboardShell } from '@/components/dashboard/DashboardShell';
-import { CheckCircleIcon, AlertCircleIcon, SettingsIcon } from '@/components/icons/Icons';
+import { CheckCircleIcon } from '@/components/icons/Icons';
+import { TelegramSettingsCard } from '@/components/settings/TelegramSettingsCard';
 import Link from 'next/link';
 
 export const instant = false;
 
 export default async function SettingsPage() {
-  const data = await getDashboardOverviewData();
+  const [data, telegramConfig, notificationHistory] = await Promise.all([
+    getDashboardOverviewData(),
+    getTelegramConfigStatus(),
+    getNotificationHistory(15),
+  ]);
 
   const isGeminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
-  const isTelegramConfigured = Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
+  const isTelegramConfigured = telegramConfig.isReady;
 
   return (
     <DashboardShell
@@ -113,13 +121,13 @@ export default async function SettingsPage() {
                   Telegram Bot API
                 </span>
                 <p className="text-[11px] text-zinc-500">
-                  Environment variable: TELEGRAM_BOT_TOKEN
+                  Environment variables: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
                 </p>
               </div>
               {isTelegramConfigured ? (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
                   <CheckCircleIcon className="w-3 h-3" />
-                  Token Present
+                  Token &amp; Chat Ready
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
@@ -129,6 +137,12 @@ export default async function SettingsPage() {
             </div>
           </div>
         </div>
+
+        {/* Section 3: Telegram Notifications Config, Connection Test & History */}
+        <TelegramSettingsCard
+          initialConfig={telegramConfig}
+          initialHistory={notificationHistory}
+        />
       </div>
     </DashboardShell>
   );

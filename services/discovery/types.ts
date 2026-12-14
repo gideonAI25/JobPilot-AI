@@ -70,6 +70,8 @@ export interface FetchOptions {
   query?: string;
   tags?: string[];
   since?: Date;
+  notify?: boolean;
+  automationRunId?: string;
 }
 
 export interface FetchResult {

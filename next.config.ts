@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
-  serverExternalPackages: ['pdfkit'],
+  serverExternalPackages: ['pdfkit', 'playwright', 'playwright-core'],
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

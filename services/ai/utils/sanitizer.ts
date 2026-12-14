@@ -6,6 +6,8 @@
 const API_KEY_PATTERNS = [
   // Google API keys (AIzaSy...)
   /AIza[0-9A-Za-z-_]{35}/g,
+  // Telegram Bot API tokens (123456789:ABCdef...)
+  /(?:bot)?\b\d{6,15}:[A-Za-z0-9_-]{20,}\b/g,
   // Generic key parameter in URLs (key=...)
   /([?&]key=)[^& \n]+/gi,
   // Bearer tokens

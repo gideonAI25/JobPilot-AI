@@ -8,12 +8,20 @@ import {
 } from './types';
 import { rankOpportunities, OpportunityCandidate } from './rankingEngine';
 import { getOrCreatePrimaryProfile } from '../server/profileDbService';
+import {
+  notifyApplicationsAwaitingReview,
+  notifyNoSuitableJobs,
+  notifyRunCompleted,
+  notifyRunFailed,
+} from '../notifications';
 
 export interface SelectOpportunitiesOptions {
   profileId?: string;
   config?: Partial<SelectionConfig>;
   automationRunId?: string;
   trigger?: string; // 'SCHEDULED' | 'MANUAL'
+  notify?: boolean;
+  finalizeRun?: boolean;
 }
 
 /**
@@ -168,7 +176,7 @@ export async function selectOpportunitiesForPreparation(
     if (existingApp) {
       // Guard: Double-check we never overwrite PENDING_REVIEW, APPROVED, READY_TO_SUBMIT, APPLIED
       if (!['PENDING_REVIEW', 'APPROVED', 'READY_TO_SUBMIT', 'APPLIED'].includes(existingApp.status)) {
-        await prisma.application.update({
+        const updatedApp = await prisma.application.update({
           where: { id: existingApp.id },
           data: {
             status: 'PREPARING',
@@ -176,9 +184,14 @@ export async function selectOpportunitiesForPreparation(
             notes: existingApp.notes ? `${existingApp.notes}\n${noteEntry}` : noteEntry,
           },
         });
+        opp.applicationId = updatedApp.id;
+        opp.currentApplicationStatus = updatedApp.status;
+      } else {
+        opp.applicationId = existingApp.id;
+        opp.currentApplicationStatus = existingApp.status;
       }
     } else {
-      await prisma.application.create({
+      const createdApp = await prisma.application.create({
         data: {
           jobId: opp.jobId,
           profileId: primaryCandidate.id,
@@ -187,21 +200,29 @@ export async function selectOpportunitiesForPreparation(
           notes: noteEntry,
         },
       });
+      opp.applicationId = createdApp.id;
+      opp.currentApplicationStatus = createdApp.status;
     }
   }
 
   // 7. Record against AutomationRun and ActivityLog
   let autoRunId = options.automationRunId;
+  const shouldFinalize = options.finalizeRun !== false;
 
   if (autoRunId) {
     await prisma.automationRun.update({
       where: { id: autoRunId },
-      data: {
-        qualifiedJobs: qualifiedCandidates.length,
-        preparedApplications: selected.length,
-        status: 'COMPLETED',
-        completionTime: now,
-      },
+      data: shouldFinalize
+        ? {
+            qualifiedJobs: qualifiedCandidates.length,
+            preparedApplications: selected.length,
+            status: 'COMPLETED',
+            completionTime: now,
+          }
+        : {
+            qualifiedJobs: qualifiedCandidates.length,
+            preparedApplications: selected.length,
+          },
     });
   } else {
     const autoRun = await prisma.automationRun.create({
@@ -241,6 +262,52 @@ export async function selectOpportunitiesForPreparation(
         },
       });
     } catch {}
+  }
+
+  // Optional non-blocking Telegram notification hooks
+  if (options.notify && autoRunId) {
+    try {
+      const awaitingReviewCount = await prisma.application.count({
+        where: { status: { in: ['PENDING_REVIEW', 'NEEDS_REVIEW', 'PREPARING'] } },
+      });
+
+      if (selected.length === 0) {
+        await notifyNoSuitableJobs({
+          runId: autoRunId,
+          jobsDiscovered: evaluatedJobs.length,
+          duplicatesRemoved:
+            excludedCounts.alreadyInPipeline + excludedCounts.rejectedOrExpired,
+          jobsEvaluated: evaluatedJobs.length,
+          minMatchScore: config.minMatchScore,
+        });
+      } else {
+        await notifyRunCompleted({
+          runId: autoRunId,
+          jobsDiscovered: evaluatedJobs.length,
+          duplicatesRemoved:
+            excludedCounts.alreadyInPipeline + excludedCounts.rejectedOrExpired,
+          jobsEvaluated: evaluatedJobs.length,
+          qualifiedOpportunities: qualifiedCandidates.length,
+          applicationsPrepared: selected.length,
+          applicationsAwaitingReview: awaitingReviewCount,
+        });
+
+        await notifyApplicationsAwaitingReview({
+          runId: autoRunId,
+          newlyPreparedCount: selected.length,
+          totalAwaitingReview: awaitingReviewCount,
+          applications: selected.map((opp) => ({
+            id: opp.applicationId || undefined,
+            jobTitle: opp.title,
+            company: opp.company,
+            matchScore: opp.overallMatchScore,
+            eligibility: opp.eligibility,
+          })),
+        });
+      }
+    } catch {
+      // Non-blocking notification failure
+    }
   }
 
   return {
