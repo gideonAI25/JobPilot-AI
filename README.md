@@ -24,14 +24,17 @@ JobPilot AI is a personal, AI-powered job discovery and application assistant de
 
 ```
 JobPilot-Ai/
-├── app/                  # Next.js App Router routes, layouts, and API endpoints
-├── components/           # Reusable UI components (pure presentation & interaction)
+├── app/                  # Next.js App Router pages, layouts, and API route handlers
+├── components/           # Reusable UI components (presentation & user interaction)
+├── docs/                 # Setup and operational guides (e.g., Windows Task Scheduler)
 ├── hooks/                # Custom React hooks for client state & lifecycle management
-├── lib/                  # Shared utilities, client initializers, and helper libraries
-├── prisma/               # Database schema definition and migration history
-├── public/               # Static assets (icons, images, fonts)
-├── services/             # Core business logic decoupled from React components
-│                         # (Job scraping, profile matching, Gemini AI, Telegram, etc.)
+├── lib/                  # Shared utilities, Prisma client, and helper libraries
+├── prisma/               # SQLite database schema definition and migration history
+├── public/               # Static assets
+├── scripts/              # Standalone automation runner, PowerShell schedulers, and test suites
+├── services/             # Decoupled server-side business logic
+│                         # (discovery, evaluation, selection, cvGeneration, coverLetter,
+│                         #  screeningAnswers, notifications, automation, browserAutomation, ai)
 ├── types/                # Domain models, API contracts, and TypeScript declarations
 ├── .env.example          # Template for required environment variables
 ├── next.config.ts        # Next.js configuration
@@ -69,10 +72,11 @@ JobPilot-Ai/
    ```bash
    npm install
    ```
-3. Set up the local environment file:
+3. Set up the local environment file (`.env`) using `.env.example` as a template:
    ```bash
    cp .env.example .env
    ```
+   Configure `DATABASE_URL` (`"file:./dev.db"`), `GEMINI_API_KEY`, and optionally `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
 
 ### Running the Application
 
@@ -85,17 +89,19 @@ npm run dev
 The application will be accessible at:
 [http://localhost:3000](http://localhost:3000)
 
-### Main Navigation & Dashboard Routes (Phase 3)
+### Main Navigation & Dashboard Routes
 
 | Route | View | Description |
 |---|---|---|
 | `/` | **Overview** | Executive pipeline analytics, recent job discoveries, pending reviews, and automation telemetry |
-| `/jobs` | **Find Jobs** | Ingested job postings, search filters, and AI evaluation match score breakdowns |
-| `/applications` | **Applications** | Application lifecycle management with human-in-the-loop review and sign-off |
+| `/jobs` | **Find Jobs** | Ingested job postings, manual LinkedIn/URL addition, search filters, and AI evaluation breakdowns |
+| `/applications` | **Applications** | Application review queue and status lifecycle (`PENDING_REVIEW`, `APPROVED`, `READY_TO_SUBMIT`, `APPLIED`, etc.) |
+| `/applications/[id]` | **Application Detail** | Tailored CV/cover letter preview & download, screening answers, activity log, and Playwright Open & Pre-fill |
 | `/profile` | **My Profile** | Verified candidate source of truth with 10 sections and CV document management |
 | `/documents` | **Documents** | Source CV uploads and tailored versioned application materials |
-| `/automation` | **Automation** | Scheduled background ingestion telemetry and structured system audit logs |
-| `/settings` | **Settings** | Database connection health, environment configuration, and service status |
+| `/automation` | **Automation** | Scheduler enable/disable toggle, pipeline metrics, manual run trigger, live logs, and run history |
+| `/automation/runs/[id]` | **Run Details** | Per-run inspection of discovery, evaluation, selection, preparation counts, and errors |
+| `/settings` | **Settings** | Database connection health, Telegram Bot API test, environment configuration, and service status |
 
 ---
 
@@ -143,21 +149,90 @@ JobPilot AI features a decoupled, multi-source job discovery engine:
 
 ---
 
-## 🔮 Roadmap: Next Steps
+## 📄 Phase 6: Application Preparation & Review Workflow
 
-- **Phase 6: Application Materials Generation**: Tailoring professional, truthful resumes and cover letters using verified candidate facts and Gemini.
-- **Phase 7: Browser Assistance**: Human-supervised autofill assistance for application portals using Playwright.
-- **Phase 8: Telegram Alerts & Automation**: Real-time qualified job notifications and daily pipeline digests.
+- **Tailored CV Generation (`services/cvGeneration`)**:
+  - Uses Gemini grounded strictly in the verified candidate profile, uploaded source CV, job description, and evaluation to prioritize relevant skills/projects and adapt summaries without fabricating experience or metrics.
+  - Renders clean ATS-friendly PDFs via `pdfkit` (`TAILORED_RESUME`), preserving version history in `storage/generated_documents/` without ever overwriting the original CV.
+  - Supports previewing, editing, regenerating, and downloading PDFs, while flagging missing facts for manual confirmation.
+- **Tailored Cover Letter Generation (`services/coverLetter`)**:
+  - Generates job-specific cover letters (`COVER_LETTER`) grounded in genuine candidate experience and projects, with PDF export, editing, regeneration, and versioned local storage.
+- **AI Screening Question Assistance (`services/screeningAnswers`)**:
+  - Drafts responses (`APPLICATION_ANSWERS`) using only verified profile data and saved `StandardAnswer` records.
+  - Never invents salary expectations, legal work authorization, or availability; flags uncertain questions for confirmation and clearly distinguishes `VERIFIED_STANDARD` vs AI-drafted answers with per-item edit, copy, regenerate, and mark-verified actions.
+- **Human-in-the-Loop Application Review (`/applications/[id]`)**:
+  - Combines job details, match score & eligibility breakdown, tailored CV, cover letter, screening answers, and audit trail (`ActivityLog`).
+  - Enforces explicit status transitions (`PENDING_REVIEW`, `APPROVED`, `READY_TO_SUBMIT`, `APPLIED`, `REJECTED`, `ARCHIVED`) that persist across scheduled runs and restarts. Zero automatic submission.
 
-### Building for Production
+---
 
-To build and verify TypeScript types and production assets:
+## 🔔 Phase 7: Telegram Notifications
+
+- **Server-Side Bot Integration (`services/notifications`)**:
+  - Uses `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` kept strictly server-side in `.env`.
+  - Supports notification types: `RUN_COMPLETED`, `RUN_FAILED`, `NO_SUITABLE_JOBS`, `APPLICATIONS_AWAITING_REVIEW`, `UPCOMING_DEADLINES`, and `CONNECTION_TEST`.
+  - Stores delivery attempts in `NotificationLog` with deduplication and run identifiers.
+  - Includes Telegram status & live connection testing in `/settings` (`/api/notifications/telegram/test`). Notifications-only in MVP — all reviews and edits stay in the dashboard.
+
+---
+
+## ⏰ Phase 8: Scheduling, Background Automation & Telemetry
+
+- **Standalone Automation Runner (`services/automation/pipelineRunner.ts`)**:
+  - Orchestrates the full pipeline independently of the Next.js server: concurrency lock acquisition → interrupted-run recovery → discovery → normalization & deduplication → AI evaluation → ranking & selection (up to 3) → CV/cover letter/screening prep → `PENDING_REVIEW` queueing (preserving existing pending apps) → Telegram notifications → completion stats.
+  - Run manually via:
+    ```bash
+    npm run automation:run
+    ```
+- **Windows Task Scheduler Integration (`scripts/windows/`)**:
+  - Configured for **3 daily runs in West Africa Time (WAT / UTC+1)**: **9:00 AM**, **3:00 PM**, and **9:00 PM** (`register-task-scheduler.ps1` / `run-scheduled-automation.ps1`).
+  - Overlap protection via Task Scheduler (`IgnoreNew`) + lockfile (`storage/locks/automation-runner.lock`) + SQLite active-run check, missed-task catch-up (`-StartWhenAvailable`), and file logging under `storage/logs/scheduler/`.
+  - Register or update the Windows scheduled task:
+    ```powershell
+    npm run automation:schedule:register
+    ```
+  - Full configuration & verification details: [`docs/WINDOWS_TASK_SCHEDULER_SETUP.md`](docs/WINDOWS_TASK_SCHEDULER_SETUP.md). *(Note: the PC must be powered on and connected to the internet for scheduled tasks to run.)*
+- **Automation Dashboard & Run History (`/automation`, `/automation/runs/[id]`)**:
+  - Displays live DB-backed enable/disable controls, next scheduled run, last successful/failed run, aggregate counters, manual execution trigger (protected by the same lock), logs, and per-run inspection.
+
+---
+
+## 🌐 Phase 9: Playwright Browser Automation (Assisted Pre-fill)
+
+- **Explicit User-Triggered Execution (`services/browserAutomation`)**:
+  - Completely separated from background schedules — launches only when you explicitly click **Open & Pre-fill** on an application detail page (`/applications/[id]` → `/api/applications/[id]/prefill`).
+- **Modular Platform Adapters (`services/browserAutomation/adapters/`)**:
+  - **`GreenhouseAdapter`** (`boards.greenhouse.io` / `greenhouse.io`)
+  - **`LeverAdapter`** (`jobs.lever.co` / `lever.co`)
+  - **`AshbyAdapter`** (`jobs.ashbyhq.com` / `ashbyhq.com`)
+- **Pre-fill Capabilities & Strict Safety Guards**:
+  - Pre-fills verified profile identity/contact fields, URLs (`LinkedIn`, `Portfolio`/`GitHub`), tailored cover letter/work history where supported, and uploads the prepared tailored CV PDF.
+  - Reports 4 structured buckets to the dashboard: **Filled Fields**, **Document Upload Status**, **Fields Requiring Attention** (sensitive/EEO/salary/authorization/unknown fields left blank), and **Unsupported Widgets** (e.g., Select2, Ashby React comboboxes/radiogroups).
+  - **Hard Safety Guarantees**: Never clicks Submit, never bypasses CAPTCHAs or access restrictions, blocks automated LinkedIn login, uses ephemeral incognito Playwright sessions, and leaves the browser open for final human review and submission.
+
+---
+
+### Verification, Linting & Production Build
+
+Run standalone service test suites (example):
+
+```bash
+.\node_modules\.bin\tsx.cmd -r ./scripts/test-bootstrap.js scripts/test-lever-ashby-adapters.ts
+```
+
+Run ESLint:
+
+```bash
+npm run lint
+```
+
+Verify TypeScript types and build production assets:
 
 ```bash
 npm run build
 ```
 
-To run the production build:
+Run the production server:
 
 ```bash
 npm start
